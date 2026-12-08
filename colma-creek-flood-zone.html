@@ -44,6 +44,7 @@
     #result .fema .z { font-weight: 600; }
     .sw.f100 { background: rgba(196,30,58,.32); border: 0; }
     .sw.f500 { background: rgba(232,130,40,.32); border: 0; }
+    .sw.city { background: transparent; border: 2px dashed #555; }
     label.tog { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; margin-top: 4px; }
 
     .legend { display: grid; gap: 6px; font-size: 14px; }
@@ -88,6 +89,8 @@
       <span><i class="sw f500"></i>FEMA 0.2% annual chance (500-year) floodplain</span>
       <label class="tog"><input type="checkbox" id="femaOn" checked> Show FEMA flood zones</label>
       <span class="hint" id="femaNote">FEMA zones are shown for the area around the Colma Creek zone.</span>
+      <span><i class="sw city"></i>City limits</span>
+      <label class="tog"><input type="checkbox" id="citiesOn"> Show city limits</label>
     </div>
 
     <details>
@@ -115,6 +118,8 @@ const CONFIG = {
   searchBox: { xmin: -122.56, ymin: 37.55, xmax: -122.33, ymax: 37.73 },
   // FEMA National Flood Hazard Layer, flood hazard zones
   femaUrl: "https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer/28",
+  // U.S. Census TIGERweb, Incorporated Places (city limits)
+  citiesUrl: "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Places_CouSub_ConCity_SubMCD/MapServer/4",
   basemap: "gray-vector",
   altBasemap: "hybrid"
 };
@@ -180,6 +185,38 @@ require([
   // FEMA zones underneath, the Colma Creek zone outline on top
   const map = new Map({ basemap: CONFIG.basemap, layers: [femaLayer, zoneLayer, pinLayer] });
   document.getElementById("femaOn").addEventListener("change", (e) => { femaLayer.visible = e.target.checked; });
+
+  // City limits: fetched once (when first switched on) for northern San Mateo County, drawn as dashed outlines with names
+  const cityLayer = new GraphicsLayer({ title: "City limits", visible: false });
+  map.add(cityLayer, map.layers.indexOf(zoneLayer));   // under the Colma Creek zone and the pin
+  let citiesLoaded = false;
+  function loadCities() {
+    citiesLoaded = true;
+    const b = CONFIG.searchBox;
+    query.executeQueryJSON(CONFIG.citiesUrl, {
+      where: "1=1", geometry: new Extent({ xmin: b.xmin, ymin: b.ymin, xmax: b.xmax, ymax: b.ymax, spatialReference: { wkid: 4326 } }),
+      spatialRelationship: "intersects", returnGeometry: true, outFields: ["BASENAME", "NAME"],
+      outSpatialReference: { wkid: 102100 }, maxAllowableOffset: 2
+    }).then((fs) => {
+      fs.features.forEach((f) => {
+        if (!f.geometry) return;
+        cityLayer.add(new Graphic({ geometry: f.geometry, symbol: { type: "simple-fill", color: [0, 0, 0, 0],
+          outline: { color: [70, 70, 70, 0.9], width: 1.5, style: "dash" } } }));
+        const name = f.attributes.BASENAME || f.attributes.NAME;
+        const at = f.geometry.centroid;
+        if (name && at) cityLayer.add(new Graphic({ geometry: at, symbol: { type: "text", text: name, color: [60, 60, 60, 1],
+          haloColor: [255, 255, 255, 0.9], haloSize: 1.5, font: { size: 11, weight: "bold" } } }));
+      });
+    }).catch((err) => {
+      console.error("City limits", err);
+      citiesLoaded = false;
+      showFema("City limits couldn't load right now. Try the switch again in a moment.");
+    });
+  }
+  document.getElementById("citiesOn").addEventListener("change", (e) => {
+    cityLayer.visible = e.target.checked;
+    if (e.target.checked && !citiesLoaded) loadCities();
+  });
   const view = new MapView({ container: "viewDiv", map, center: [-122.43, 37.65], zoom: 13, constraints: { snapToZoom: false } });
   view.ui.add(new BasemapToggle({ view, nextBasemap: CONFIG.altBasemap }), "bottom-right");
 
