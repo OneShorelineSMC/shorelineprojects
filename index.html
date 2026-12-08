@@ -146,6 +146,10 @@
     <h2>Exclude areas</h2>
     <div id="exclusions"></div>
 
+    <h2>Project footprints</h2>
+    <label class="row"><input id="fpOn" type="checkbox" disabled> Footprints from the OneShoreline review</label>
+    <p class="hint" id="fpHint">Loading…</p>
+
     <details class="proj" id="projSection">
       <summary><span class="caret">▸</span> EcoAtlas projects</summary>
       <label class="row" style="margin-top:8px"><input id="projOn" type="checkbox"> Show projects on map</label>
@@ -153,7 +157,6 @@
         Grouped by Coastside/Bayside, then public/private, then OneShoreline. Uncheck any project to hide it;
         click one on the map for details, or use ⌖ to zoom to it.</p>
       <div id="projGroups"><p class="hint" style="margin-left:0">Loading projects…</p></div>
-      <p class="hint" style="margin-left:0;margin-top:10px"><a href="review.html">Review and edit project data →</a></p>
     </details>
 
     <h2>Export</h2>
@@ -271,6 +274,8 @@ const CONFIG = {
     color: [30, 120, 200],
     labelScale: 36000          // creek names show when zoomed in past about 1:36,000
   },
+  // Project footprints exported from the OneShoreline review page ("Export footprints"), uploaded to this repo
+  footprints: { url: "project_footprints.json", color: [196, 86, 29] },
   projects: {
     url: "ecoatlas_san_mateo.geojson",
     version: "2026-10-31",          // change this whenever you upload a new project file, so browsers fetch the fresh copy
@@ -479,6 +484,30 @@ require([
     box.parentElement.title = "Couldn't load the county creeks layer: " + err.message;
   });
 
+  /* ---------- Project footprints (OneShoreline review) ---------- */
+  const fpColor = CONFIG.footprints.color;
+  const fpLayer = new GeoJSONLayer({
+    url: `${CONFIG.footprints.url}?t=${Date.now()}`,   // always the latest upload
+    title: "Project footprints",
+    visible: false,
+    outFields: ["*"],
+    renderer: { type: "simple", symbol: { type: "simple-fill", color: [...fpColor, 0.18], outline: { color: [...fpColor, 1], width: 2 } } },
+    popupTemplate: {
+      title: "{project}",
+      content: [{ type: "fields", fieldInfos: [
+        { fieldName: "status", label: "Status" }, { fieldName: "cost", label: "Cost" },
+        { fieldName: "ownership", label: "Public / private" }, { fieldName: "oneshoreline_entry", label: "OneShoreline entry" },
+        { fieldName: "footprint_file", label: "Footprint file" }, { fieldName: "ecoatlas_id", label: "EcoAtlas ID" } ] },
+        { type: "text", text: "<span style='color:#666'>Footprint from OneShoreline's project review (draft).</span>" }]
+    }
+  });
+  fpLayer.load().then(() => fpLayer.queryFeatureCount()).then((n) => {
+    $("fpOn").disabled = false;
+    $("fpHint").textContent = n + " footprint shape" + (n === 1 ? "" : "s") + " from the project review. Click one for details.";
+  }).catch(() => {
+    $("fpHint").textContent = "No footprints yet. Export them from the review page and upload project_footprints.json to the repo.";
+  });
+
   /* ---------- EcoAtlas projects ---------- */
   const projSymbol = (rgb) => ({ type: "simple-fill", color: [...rgb, 0.22], outline: { color: [...rgb, 1], width: 1.6 } });
   const projLayer = new GeoJSONLayer({
@@ -643,7 +672,7 @@ require([
   const maskLayer = new GraphicsLayer({ blendMode: "destination-in", listMode: "hide", legendEnabled: false });
   const hazardGroup = new GroupLayer({
     title: "Coastal flood hazards",
-    layers: [...hazardLayers, femaGroup, creeksLayer, projLayer, ...infraOrdered, maskLayer],   // last = top, so the mask sits above everything it clips
+    layers: [...hazardLayers, femaGroup, creeksLayer, projLayer, fpLayer, ...infraOrdered, maskLayer],   // last = top, so the mask sits above everything it clips
     visible: false                          // shown once the boundary has loaded
   });
   const outlineLayer = new GraphicsLayer({ listMode: "hide" });
@@ -700,6 +729,9 @@ require([
       if ($("femaLandOnly").checked) html += `<div class="lg-item" style="color:var(--muted)">Land only: zones over the Bay hidden.</div>`;
       if (view.scale > CONFIG.fema.minScale) html += `<div class="lg-item" style="color:var(--muted)">Zoom in to see FEMA zones.</div>`;
     }
+    if (fpLayer.visible) {
+      html += `<h3>Project footprints</h3>` + item(`<span class="sw" style="background:${rgba(fpColor, 0.18)};border:2px solid ${rgba(fpColor, 1)}"></span>`, "From the OneShoreline review");
+    }
     if (creeksLayer.visible) {
       html += `<h3>Water features</h3>` + item(`<span class="lg-prev"><svg width="22" height="14"><path d="M2 9 C7 3, 11 13, 20 5" ` +
         `fill="none" stroke="${rgba(creekColor, 0.9)}" stroke-width="1.8" stroke-linecap="round"/></svg></span>`,
@@ -715,7 +747,7 @@ require([
       if (!on.length) return;
       html += `<h3>${grp.title}</h3>` + on.map((x) => `<div class="lg-infra" data-key="${x.key}"></div>`).join("");
     });
-    if (!["combined", "gw", "tidal", "surge"].some(viewOn) && !$("fema100").checked && !$("fema500").checked && !infraOn.length && !projLayer.visible && !creeksLayer.visible) html += `<div class="lg-item">No hazard layers switched on.</div>`;
+    if (!["combined", "gw", "tidal", "surge"].some(viewOn) && !$("fema100").checked && !$("fema500").checked && !infraOn.length && !projLayer.visible && !creeksLayer.visible && !fpLayer.visible) html += `<div class="lg-item">No hazard layers switched on.</div>`;
     html += `<h3>Boundaries</h3>`;
     if ($("showOutline").checked) html += item(`<span class="sw line"></span>`, "San Mateo County");
     if (excluded.size) html += item(`<span class="sw dash"></span>`, "Clipped-out area");
@@ -878,6 +910,7 @@ require([
   }
   $("projOn").addEventListener("change", (e) => { projLayer.visible = e.target.checked; renderLegend(); });
   $("creeksOn").addEventListener("change", (e) => { creeksLayer.visible = e.target.checked; renderLegend(); });
+  $("fpOn").addEventListener("change", (e) => { fpLayer.visible = e.target.checked; renderLegend(); });
   $("creeksNamed").addEventListener("change", (e) => {
     creeksLayer.definitionExpression = e.target.checked ? NAMED_EXPR : null;
     if (e.target.checked && !$("creeksOn").checked) { $("creeksOn").checked = true; creeksLayer.visible = true; }

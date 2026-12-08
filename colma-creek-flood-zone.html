@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Colma Creek Flood Zone Lookup</title>
+  <meta name="description" content="Enter an address to see whether it is inside OneShoreline's Colma Creek Flood Zone.">
+  <link rel="stylesheet" href="https://js.arcgis.com/4.33/esri/themes/light/main.css">
+  <script src="https://js.arcgis.com/4.33/"></script>
+  <style>
+    :root {
+      --bg: #ffffff; --panel: #f5f7f9; --text: #1b2329; --muted: #5b6770; --line: #d8dee3;
+      --accent: #244161; --zone: #1f6fb2;
+      --in-bg: #e3effa; --in-line: #1f6fb2; --in-text: #123f66;
+      --out-bg: #eef1f3; --out-line: #9aa6af; --out-text: #2c353b;
+      --warn: #8a5300; --warn-bg: #fff4d6;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+      font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    #app { display: grid; grid-template-columns: 380px 1fr; height: 100%; }
+    #panel { overflow-y: auto; background: var(--panel); border-right: 1px solid var(--line); padding: 20px; display: grid; gap: 16px; align-content: start; }
+    #viewDiv { min-height: 0; }
+    h1 { font-size: 22px; line-height: 1.25; margin: 0; }
+    .sub { margin: 4px 0 0; color: var(--muted); }
+    .beta { display: inline-block; vertical-align: 3px; margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: #fff4d6;
+      color: #7a5200; border: 1px solid #e8c56a; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+    label.lbl { font-weight: 600; display: block; margin-bottom: 6px; }
+    #searchDiv { width: 100%; }
+    #searchDiv .esri-search { width: 100%; }
+    .hint { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
+
+    #result { border-radius: 10px; border: 1px solid var(--line); background: #fff; padding: 14px 16px; min-height: 84px; }
+    #result .big { font-size: 19px; font-weight: 700; line-height: 1.3; margin: 0 0 4px; }
+    #result .addr { margin: 0; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+    #result .note { margin: 10px 0 0; font-size: 13px; padding: 8px 10px; border-radius: 6px; background: var(--warn-bg); color: var(--warn); }
+    #result.in { background: var(--in-bg); border-color: var(--in-line); border-width: 2px; }
+    #result.in .big { color: var(--in-text); }
+    #result.out { background: var(--out-bg); border-color: var(--out-line); }
+    #result.out .big { color: var(--out-text); }
+    #result.err .big { color: #a33; font-size: 16px; }
+
+    .legend { display: grid; gap: 6px; font-size: 14px; }
+    .legend span { display: inline-flex; align-items: center; gap: 8px; }
+    .sw { width: 22px; height: 14px; border-radius: 3px; background: rgba(31,111,178,.22); border: 2px solid var(--zone); flex: none; }
+    .pin { width: 14px; height: 14px; border-radius: 50%; background: #c2261b; border: 2px solid #fff; box-shadow: 0 0 0 1px #c2261b; flex: none; margin: 0 4px; }
+
+    details { font-size: 13px; color: var(--muted); }
+    details summary { cursor: pointer; color: var(--text); font-weight: 600; }
+    details p { margin: 8px 0 0; }
+    a { color: var(--accent); }
+
+    @media (max-width: 760px) {
+      #app { grid-template-columns: 1fr; grid-template-rows: auto minmax(360px, 1fr); height: auto; min-height: 100%; }
+      #panel { border-right: 0; border-bottom: 1px solid var(--line); padding: 16px; }
+      #viewDiv { height: 60vh; }
+    }
+  </style>
+</head>
+<body>
+<div id="app">
+  <section id="panel" aria-label="Address lookup">
+    <div>
+      <h1>Is your address in the Colma Creek Flood Zone?<span class="beta">Beta</span></h1>
+      <p class="sub">Search for an address, or click a spot on the map.</p>
+    </div>
+
+    <div>
+      <div class="lbl" id="addrLbl">Address</div>
+      <div id="searchDiv"></div>
+      <p class="hint">For example, 400 Grand Ave, South San Francisco.</p>
+    </div>
+
+    <div id="result" role="status" aria-live="polite">
+      <p class="big">Loading the flood zone map…</p>
+    </div>
+
+    <div class="legend" aria-label="Map key">
+      <span><i class="sw"></i>Colma Creek Flood Zone</span>
+      <span><i class="pin"></i>The address or spot you checked</span>
+    </div>
+
+    <details>
+      <summary>About this lookup</summary>
+      <p>This is a quick check against OneShoreline's mapped boundary of the Colma Creek Flood Zone. Addresses are located with Esri's address search, which can place a point slightly off from the actual building, so results near the edge of the zone are flagged.</p>
+      <p>It is not an official determination. The flood zone boundary is also different from FEMA flood maps.</p>
+      <p>Questions: <a href="mailto:info@oneshoreline.org">info@oneshoreline.org</a></p>
+    </details>
+  </section>
+  <div id="viewDiv" aria-label="Map of the Colma Creek Flood Zone"></div>
+</div>
+
+<script>
+/* ---------- settings ---------- */
+const CONFIG = {
+  zonesUrl: "https://services8.arcgis.com/1Vlg617oUczBugAB/arcgis/rest/services/OneShoreline_Flood_Zones/FeatureServer/0",
+  zoneMatch: /colma/i,             // which zone(s) to use, matched against the Name field
+  zoneLabel: "Colma Creek Flood Zone",
+  edgeMeters: 30,                  // flag results this close to the boundary
+  // Esri's public geocoder (no key needed for one-off lookups)
+  geocodeUrl: "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer",
+  // keep address suggestions to northern San Mateo County
+  searchBox: { xmin: -122.56, ymin: 37.55, xmax: -122.33, ymax: 37.73 },
+  basemap: "gray-vector",
+  altBasemap: "hybrid"
+};
+
+require([
+  "esri/Map", "esri/views/MapView", "esri/layers/FeatureLayer", "esri/layers/GraphicsLayer", "esri/Graphic",
+  "esri/geometry/Extent", "esri/geometry/Polyline", "esri/geometry/geometryEngine", "esri/geometry/support/webMercatorUtils",
+  "esri/widgets/Search", "esri/widgets/BasemapToggle", "esri/rest/locator"
+], function (Map, MapView, FeatureLayer, GraphicsLayer, Graphic, Extent, Polyline, geometryEngine, webMercatorUtils,
+             Search, BasemapToggle, locator) {
+
+  const resultEl = document.getElementById("result");
+  function showResult(kind, big, addr, note) {
+    resultEl.className = kind || "";
+    resultEl.replaceChildren();
+    const b = document.createElement("p"); b.className = "big"; b.textContent = big; resultEl.appendChild(b);
+    if (addr) { const a = document.createElement("p"); a.className = "addr"; a.textContent = addr; resultEl.appendChild(a); }
+    if (note) { const n = document.createElement("p"); n.className = "note"; n.textContent = note; resultEl.appendChild(n); }
+  }
+
+  const zoneLayer = new FeatureLayer({
+    url: CONFIG.zonesUrl,
+    title: CONFIG.zoneLabel,
+    outFields: ["Name"],
+    popupEnabled: false,
+    renderer: { type: "simple", symbol: { type: "simple-fill", color: [31, 111, 178, 0.22], outline: { color: [31, 111, 178, 1], width: 2 } } }
+  });
+  const pinLayer = new GraphicsLayer({ title: "Checked location" });
+  const map = new Map({ basemap: CONFIG.basemap, layers: [zoneLayer, pinLayer] });
+  const view = new MapView({ container: "viewDiv", map, center: [-122.43, 37.65], zoom: 13, constraints: { snapToZoom: false } });
+  view.ui.add(new BasemapToggle({ view, nextBasemap: CONFIG.altBasemap }), "bottom-right");
+
+  let zoneGeom = null;     // the zone polygon in Web Mercator
+  let zoneEdge = null;     // its boundary as a line, for "near the edge"
+
+  /* ---------- load the zone ---------- */
+  zoneLayer.queryFeatures({ where: "1=1", outFields: ["Name"], returnGeometry: true, outSpatialReference: { wkid: 102100 } })
+    .then((fs) => {
+      const all = fs.features;
+      let picked = all.filter((f) => CONFIG.zoneMatch.test(String(f.attributes.Name || "")));
+      if (!picked.length && all.length === 1) picked = all;   // a single-zone layer
+      if (!picked.length) {
+        console.warn("No zone matched", CONFIG.zoneMatch, "Names in layer:", all.map((f) => f.attributes.Name));
+        throw new Error("zone not found");
+      }
+      // show only the matched zone(s)
+      const ids = picked.map((f) => f.attributes[zoneLayer.objectIdField]);
+      zoneLayer.definitionExpression = `${zoneLayer.objectIdField} IN (${ids.join(",")})`;
+      zoneGeom = picked.length === 1 ? picked[0].geometry : geometryEngine.union(picked.map((f) => f.geometry));
+      zoneEdge = new Polyline({ paths: zoneGeom.rings, spatialReference: zoneGeom.spatialReference });
+      view.when(() => view.goTo(zoneGeom.extent.clone().expand(1.15)).catch(() => {}));
+      showResult("", "Enter an address to check it.", null);
+    })
+    .catch((err) => {
+      console.error(err);
+      showResult("err", "The flood zone map couldn't load right now. Please try again later.", null);
+    });
+
+  /* ---------- check a point ---------- */
+  function toMercator(pt) {
+    return pt.spatialReference && pt.spatialReference.isWGS84 ? webMercatorUtils.geographicToWebMercator(pt) : pt;
+  }
+  function placePin(pt) {
+    pinLayer.removeAll();
+    pinLayer.add(new Graphic({ geometry: pt, symbol: { type: "simple-marker", style: "circle", size: 14, color: [194, 38, 27, 1],
+      outline: { color: [255, 255, 255, 1], width: 2 } } }));
+  }
+  function check(point, label) {
+    if (!zoneGeom) { showResult("err", "The flood zone map is still loading. Try again in a moment.", label); return; }
+    const pt = toMercator(point);
+    placePin(pt);
+    const inside = geometryEngine.contains(zoneGeom, pt);
+    const edge = geometryEngine.distance(zoneEdge, pt, "meters");
+    const near = typeof edge === "number" && edge <= CONFIG.edgeMeters;
+    const note = near ? `This location is within about ${Math.max(1, Math.round(edge * 3.28084 / 5) * 5)} feet of the zone boundary, so the result could change depending on exactly where the property is. Contact OneShoreline to confirm.` : null;
+    if (inside) showResult("in", `Yes, this is inside the ${CONFIG.zoneLabel}.`, label, note);
+    else showResult("out", `No, this is outside the ${CONFIG.zoneLabel}.`, label, note);
+    view.goTo({ target: pt, zoom: Math.max(view.zoom, 16) }).catch(() => {});
+  }
+
+  /* ---------- address search ---------- */
+  const search = new Search({
+    view,
+    container: "searchDiv",
+    includeDefaultSources: false,
+    popupEnabled: false,
+    resultGraphicEnabled: false,
+    locationEnabled: false,
+    sources: [{
+      url: CONFIG.geocodeUrl,
+      name: "Addresses",
+      placeholder: "Enter an address",
+      singleLineFieldName: "SingleLine",
+      countryCode: "US",
+      outFields: ["Match_addr", "Addr_type"],
+      filter: { geometry: new Extent({ ...CONFIG.searchBox, spatialReference: { wkid: 4326 } }) },
+      maxSuggestions: 6,
+      suggestionsEnabled: true,
+      minSuggestCharacters: 3
+    }]
+  });
+  search.on("select-result", (e) => {
+    if (!e.result || !e.result.feature) return;
+    check(e.result.feature.geometry, e.result.name);
+  });
+  search.on("search-complete", (e) => {
+    if (!e.numResults) showResult("err", "That address wasn't found. Check the spelling, or click the spot on the map instead.", e.searchTerm);
+  });
+  search.on("search-clear", () => { pinLayer.removeAll(); if (zoneGeom) showResult("", "Enter an address to check it.", null); });
+
+  /* ---------- click the map ---------- */
+  view.on("click", (e) => {
+    check(e.mapPoint, "Selected point on the map");
+    locator.locationToAddress(CONFIG.geocodeUrl, { location: e.mapPoint }).then((r) => {
+      const a = resultEl.querySelector(".addr");
+      if (a && r && r.address) a.textContent = "Near " + r.address;
+    }).catch(() => {});
+  });
+});
+</script>
+</body>
+</html>

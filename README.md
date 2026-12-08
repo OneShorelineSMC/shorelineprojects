@@ -69,13 +69,18 @@ Each project is assigned by which side of the Skyline ridge (the Bay–Pacific d
 3. Replace `ecoatlas_san_mateo.geojson` in the repo.
 4. In `index.html`, change `version:` in the `projects` settings to the new date, so browsers download the new file instead of reusing an old copy.
 
-## Project review page (`review.html`)
-A page for reviewing and filling in EcoAtlas details for the 20 Bayside OneShoreline-related projects (linked from the map's EcoAtlas section).
-- Pick a project on the left. Blank key fields are highlighted, and the yellow summary at the top links to each one. "Open in EcoAtlas" opens the project's EcoAtlas page so you can copy in what's missing.
-- Edit any field or table row (sites, habitat plan, funding, contacts, events and so on), add or delete rows, and tick **Mark as reviewed**.
-- **+ New project** adds a project (name, optional EcoAtlas ID, Bayside/Coastside); it can be given an EcoAtlas ID later. **Delete project** removes one (with undo). New projects appear on this page and in its downloads, but not on the map, since the map draws project boundaries from `ecoatlas_san_mateo.geojson`. Filters show projects that need data, aren't reviewed yet, or that you've edited.
-- Edits save automatically **in your browser only**. To publish them, click **Download data file** and upload the downloaded `review_data.json` to the repo, replacing the old one. **Download Excel** gives the same data in the EcoAtlas template layout. **Import file** loads a data file someone else edited.
-- Projects marked "Source: EcoAtlas download" came from the Oct 29 shapefile because their EcoAtlas pages couldn't be read automatically, so they have more blanks to fill.
+## Project review (moved to Claude)
+Project review now happens on a shared page in Claude ("Bayside Project Review"), where OneShoreline staff edit project details together, add or delete projects, mark projects reviewed, and upload a GIS footprint (zipped shapefile, KML or KMZ) for each project. Edits save for everyone immediately. That page is internal: share it from its Share menu with the staff who need it. The old `review.html` and `review_data.json` in this repo are no longer used and can be deleted.
+
+## Project footprints layer
+The map's **Project footprints** toggle draws the footprints uploaded in the Claude review page. To update it: in the review page, click **Export footprints**, then upload the saved `project_footprints.json` to this repo, replacing the old one. Until that file exists, the toggle stays off with a note. Footprints are converted to GeoJSON in latitude/longitude when uploaded, and are clipped to San Mateo County and any clip-out areas like the other layers.
+
+## Colma Creek Flood Zone lookup (`colma-creek-flood-zone.html`)
+A public page where anyone can type an address (or click the map) and see whether it is inside OneShoreline's Colma Creek Flood Zone. Once uploaded, it is at `https://oneshorelinesmc.github.io/shorelineprojects/colma-creek-flood-zone.html`.
+- The zone boundary is read live from OneShoreline's **OneShoreline_Flood_Zones** layer on ArcGIS Online, filtered to the zone whose Name contains "Colma". The layer must stay shared publicly. Boundary edits made there show up on the page automatically.
+- Addresses are found with Esri's public address search (no key needed), limited to northern San Mateo County.
+- Results within about 30 m (100 ft) of the boundary are flagged as near the edge, since address points can be slightly off from the building.
+- Settings (zone name match, edge distance, search area) are in the `CONFIG` block at the top of the script.
 
 ## Files in this repo
 | File | What it is |
@@ -83,8 +88,8 @@ A page for reviewing and filling in EcoAtlas details for the 20 Bayside OneShore
 | `index.html` | The whole viewer. Adjustable settings are in the `CONFIG` block near the top of the script. |
 | `ecoatlas_san_mateo.geojson` | San Mateo EcoAtlas project boundaries with Region, Public/Private and OneShoreline tags. |
 | `ecoatlas_project_tags.csv` | Record of the preliminary tags for all 123 projects (optional; the viewer doesn't read it). |
-| `review.html` | Project review and data-entry page. |
-| `review_data.json` | Data for the review page: the 20 Bayside OneShoreline-related projects with EcoAtlas fields, tags and costs. |
+| `project_footprints.json` | Project footprints exported from the Claude review page (added once you export them). |
+| `colma-creek-flood-zone.html` | Public address lookup for the Colma Creek Flood Zone. |
 | `README.md` | This file. |
 
 ## Publishing with GitHub Pages
