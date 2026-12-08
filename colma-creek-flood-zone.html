@@ -87,6 +87,7 @@
       <span><i class="sw f100"></i>FEMA 1% annual chance (100-year) floodplain</span>
       <span><i class="sw f500"></i>FEMA 0.2% annual chance (500-year) floodplain</span>
       <label class="tog"><input type="checkbox" id="femaOn" checked> Show FEMA flood zones</label>
+      <span class="hint" id="femaNote">FEMA zones are shown for the area around the Colma Creek zone.</span>
     </div>
 
     <details>
@@ -146,22 +147,35 @@ require([
   // The zone is drawn as one merged outline (its sub-zones are combined), so it lives in a graphics layer
   const zoneLayer = new GraphicsLayer({ title: CONFIG.zoneLabel });
   const zoneSymbol = { type: "simple-fill", color: [31, 111, 178, 0.14], outline: { color: [31, 111, 178, 1], width: 2.5 } };
-  const femaLayer = new FeatureLayer({
-    url: CONFIG.femaUrl,
-    title: "FEMA flood zones",
-    popupEnabled: false,
-    outFields: ["FLD_ZONE", "ZONE_SUBTY", "SFHA_TF"],
-    // draw only the 100-year and 500-year floodplains
-    definitionExpression: "SFHA_TF = 'T' OR ZONE_SUBTY LIKE '0.2 PCT%' OR ZONE_SUBTY LIKE '%LEVEE%'",
-    renderer: {
-      type: "unique-value",
-      valueExpression: "IIf($feature.SFHA_TF == 'T', '100', '500')",
-      uniqueValueInfos: [
-        { value: "100", label: "1% annual chance (100-year)", symbol: { type: "simple-fill", color: [196, 30, 58, 0.32], outline: { color: [0, 0, 0, 0], width: 0 } } },
-        { value: "500", label: "0.2% annual chance (500-year)", symbol: { type: "simple-fill", color: [232, 130, 40, 0.32], outline: { color: [0, 0, 0, 0], width: 0 } } }
-      ]
-    }
-  });
+  // FEMA zones are fetched once for the area around the zone and drawn as two merged shapes,
+  // so they show at every zoom level and don't overlap or tile
+  const femaLayer = new GraphicsLayer({ title: "FEMA flood zones" });
+  const fema100Symbol = { type: "simple-fill", color: [196, 30, 58, 0.32], outline: { color: [0, 0, 0, 0], width: 0 } };
+  const fema500Symbol = { type: "simple-fill", color: [232, 130, 40, 0.32], outline: { color: [0, 0, 0, 0], width: 0 } };
+  function loadFemaZones(extent) {
+    const where100 = "SFHA_TF = 'T'";
+    const where500 = "FLD_ZONE = 'X' AND (ZONE_SUBTY LIKE '0.2 PCT%' OR ZONE_SUBTY LIKE '%LEVEE%')";
+    const get = (where) => query.executeQueryJSON(CONFIG.femaUrl, {
+      where, geometry: extent, spatialRelationship: "intersects", returnGeometry: true,
+      outFields: ["OBJECTID"], outSpatialReference: { wkid: 102100 }, maxAllowableOffset: 2
+    }).then((fs) => {
+      const g = fs.features.map((f) => f.geometry).filter(Boolean);
+      if (!g.length) return null;
+      const merged = g.length === 1 ? g[0] : geometryEngine.union(g);
+      return merged ? geometryEngine.intersect(merged, extent) || merged : null;
+    });
+    Promise.all([get(where100), get(where500)]).then(([g100, g500]) => {
+      femaLayer.removeAll();
+      // keep the 500-year shape from overlapping the 100-year one
+      if (g500 && g100) g500 = geometryEngine.difference(g500, g100) || g500;
+      if (g500) femaLayer.add(new Graphic({ geometry: g500, symbol: fema500Symbol }));
+      if (g100) femaLayer.add(new Graphic({ geometry: g100, symbol: fema100Symbol }));
+    }).catch((err) => {
+      console.error("FEMA zones", err);
+      const t = document.getElementById("femaNote");
+      if (t) t.textContent = "FEMA's flood map isn't responding right now, so its zones aren't drawn.";
+    });
+  }
   const pinLayer = new GraphicsLayer({ title: "Checked location" });
   // FEMA zones underneath, the Colma Creek zone outline on top
   const map = new Map({ basemap: CONFIG.basemap, layers: [femaLayer, zoneLayer, pinLayer] });
@@ -184,6 +198,7 @@ require([
       zoneEdge = new Polyline({ paths: zoneGeom.rings, spatialReference: zoneGeom.spatialReference });
       zoneLayer.add(new Graphic({ geometry: zoneGeom, symbol: zoneSymbol }));
       view.when(() => view.goTo(zoneGeom.extent.clone().expand(1.15)).catch(() => {}));
+      loadFemaZones(zoneGeom.extent.clone().expand(2));
       showResult("", "Enter an address to check it.", null);
     })
     .catch((err) => {
