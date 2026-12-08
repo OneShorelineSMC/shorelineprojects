@@ -39,6 +39,12 @@
     #result.out { background: var(--out-bg); border-color: var(--out-line); }
     #result.out .big { color: var(--out-text); }
     #result.err .big { color: #a33; font-size: 16px; }
+    #result .fema { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--line); font-size: 14px; }
+    #result .fema b { display: block; font-size: 13px; color: var(--muted); font-weight: 600; margin-bottom: 2px; }
+    #result .fema .z { font-weight: 600; }
+    .sw.f100 { background: rgba(196,30,58,.32); border: 0; }
+    .sw.f500 { background: rgba(232,130,40,.32); border: 0; }
+    label.tog { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; margin-top: 4px; }
 
     .legend { display: grid; gap: 6px; font-size: 14px; }
     .legend span { display: inline-flex; align-items: center; gap: 8px; }
@@ -78,12 +84,16 @@
     <div class="legend" aria-label="Map key">
       <span><i class="sw"></i>Colma Creek Flood Zone</span>
       <span><i class="pin"></i>The address or spot you checked</span>
+      <span><i class="sw f100"></i>FEMA 1% annual chance (100-year) floodplain</span>
+      <span><i class="sw f500"></i>FEMA 0.2% annual chance (500-year) floodplain</span>
+      <label class="tog"><input type="checkbox" id="femaOn" checked> Show FEMA flood zones</label>
     </div>
 
     <details>
       <summary>About this lookup</summary>
       <p>This is a quick check against OneShoreline's mapped boundary of the Colma Creek Flood Zone. Addresses are located with Esri's address search, which can place a point slightly off from the actual building, so results near the edge of the zone are flagged.</p>
-      <p>It is not an official determination. The flood zone boundary is also different from FEMA flood maps.</p>
+      <p>It is not an official determination. The Colma Creek Flood Zone is different from FEMA's flood maps, so the page shows both.</p>
+      <p>FEMA flood zones come from FEMA's National Flood Hazard Layer (effective maps). For flood insurance or a formal determination, use FEMA's <a href="https://msc.fema.gov/portal/search" target="_blank" rel="noopener">Flood Map Service Center</a>.</p>
       <p>Questions: <a href="mailto:info@oneshoreline.org">info@oneshoreline.org</a></p>
     </details>
   </section>
@@ -101,6 +111,8 @@ const CONFIG = {
   geocodeUrl: "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer",
   // keep address suggestions to northern San Mateo County
   searchBox: { xmin: -122.56, ymin: 37.55, xmax: -122.33, ymax: 37.73 },
+  // FEMA National Flood Hazard Layer, flood hazard zones
+  femaUrl: "https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer/28",
   basemap: "gray-vector",
   altBasemap: "hybrid"
 };
@@ -108,9 +120,9 @@ const CONFIG = {
 require([
   "esri/Map", "esri/views/MapView", "esri/layers/FeatureLayer", "esri/layers/GraphicsLayer", "esri/Graphic",
   "esri/geometry/Extent", "esri/geometry/Polyline", "esri/geometry/geometryEngine", "esri/geometry/support/webMercatorUtils",
-  "esri/widgets/Search", "esri/widgets/BasemapToggle", "esri/rest/locator"
+  "esri/widgets/Search", "esri/widgets/BasemapToggle", "esri/rest/locator", "esri/rest/query"
 ], function (Map, MapView, FeatureLayer, GraphicsLayer, Graphic, Extent, Polyline, geometryEngine, webMercatorUtils,
-             Search, BasemapToggle, locator) {
+             Search, BasemapToggle, locator, query) {
 
   const resultEl = document.getElementById("result");
   function showResult(kind, big, addr, note) {
@@ -120,6 +132,15 @@ require([
     if (addr) { const a = document.createElement("p"); a.className = "addr"; a.textContent = addr; resultEl.appendChild(a); }
     if (note) { const n = document.createElement("p"); n.className = "note"; n.textContent = note; resultEl.appendChild(n); }
   }
+  function showFema(text, zone) {
+    let el = resultEl.querySelector(".fema");
+    if (!el) { el = document.createElement("div"); el.className = "fema"; resultEl.appendChild(el); }
+    el.replaceChildren();
+    const h = document.createElement("b"); h.textContent = "FEMA flood map";
+    el.appendChild(h);
+    if (zone) { const z = document.createElement("span"); z.className = "z"; z.textContent = zone + ": "; el.appendChild(z); }
+    el.appendChild(document.createTextNode(text));
+  }
 
   const zoneLayer = new FeatureLayer({
     url: CONFIG.zonesUrl,
@@ -127,10 +148,28 @@ require([
     outFields: ["Name"],
     popupEnabled: false,
     visible: false,          // shown once it's filtered to the Colma Creek zone
-    renderer: { type: "simple", symbol: { type: "simple-fill", color: [31, 111, 178, 0.22], outline: { color: [31, 111, 178, 1], width: 2 } } }
+    renderer: { type: "simple", symbol: { type: "simple-fill", color: [31, 111, 178, 0.14], outline: { color: [31, 111, 178, 1], width: 2.5 } } }
+  });
+  const femaLayer = new FeatureLayer({
+    url: CONFIG.femaUrl,
+    title: "FEMA flood zones",
+    popupEnabled: false,
+    outFields: ["FLD_ZONE", "ZONE_SUBTY", "SFHA_TF"],
+    // draw only the 100-year and 500-year floodplains
+    definitionExpression: "SFHA_TF = 'T' OR ZONE_SUBTY LIKE '0.2 PCT%' OR ZONE_SUBTY LIKE '%LEVEE%'",
+    renderer: {
+      type: "unique-value",
+      valueExpression: "IIf($feature.SFHA_TF == 'T', '100', '500')",
+      uniqueValueInfos: [
+        { value: "100", label: "1% annual chance (100-year)", symbol: { type: "simple-fill", color: [196, 30, 58, 0.32], outline: { color: [0, 0, 0, 0], width: 0 } } },
+        { value: "500", label: "0.2% annual chance (500-year)", symbol: { type: "simple-fill", color: [232, 130, 40, 0.32], outline: { color: [0, 0, 0, 0], width: 0 } } }
+      ]
+    }
   });
   const pinLayer = new GraphicsLayer({ title: "Checked location" });
-  const map = new Map({ basemap: CONFIG.basemap, layers: [zoneLayer, pinLayer] });
+  // FEMA zones underneath, the Colma Creek zone outline on top
+  const map = new Map({ basemap: CONFIG.basemap, layers: [femaLayer, zoneLayer, pinLayer] });
+  document.getElementById("femaOn").addEventListener("change", (e) => { femaLayer.visible = e.target.checked; });
   const view = new MapView({ container: "viewDiv", map, center: [-122.43, 37.65], zoom: 13, constraints: { snapToZoom: false } });
   view.ui.add(new BasemapToggle({ view, nextBasemap: CONFIG.altBasemap }), "bottom-right");
 
@@ -170,6 +209,34 @@ require([
     pinLayer.add(new Graphic({ geometry: pt, symbol: { type: "simple-marker", style: "circle", size: 14, color: [194, 38, 27, 1],
       outline: { color: [255, 255, 255, 1], width: 2 } } }));
   }
+  let femaSeq = 0;
+  function describeFema(a) {
+    const zone = "Zone " + (a.FLD_ZONE || "?");
+    const sub = String(a.ZONE_SUBTY || "").toUpperCase();
+    if (a.SFHA_TF === "T") return [zone, "inside FEMA's 1% annual chance (100-year) floodplain, a Special Flood Hazard Area."];
+    if (sub.startsWith("0.2 PCT")) return [zone, "inside FEMA's 0.2% annual chance (500-year) floodplain."];
+    if (sub.includes("LEVEE")) return [zone, "an area with reduced flood risk because of a levee."];
+    if (a.FLD_ZONE === "D") return [zone, "flood hazard not determined by FEMA."];
+    if (a.FLD_ZONE === "X") return [zone, "outside FEMA's mapped floodplains (minimal flood hazard)."];
+    return [zone, sub ? sub.toLowerCase() + "." : "see FEMA's map for details."];
+  }
+  function checkFema(pt) {
+    const seq = ++femaSeq;
+    showFema("Checking…");
+    query.executeQueryJSON(CONFIG.femaUrl, { geometry: pt, spatialRelationship: "intersects",
+      outFields: ["FLD_ZONE", "ZONE_SUBTY", "SFHA_TF"], returnGeometry: false })
+      .then((fs) => {
+        if (seq !== femaSeq) return;
+        if (!fs.features.length) { showFema("No FEMA flood zone is mapped at this location."); return; }
+        // if zones overlap at the point, report the highest-risk one
+        const rank = (a) => a.SFHA_TF === "T" ? 0 : String(a.ZONE_SUBTY || "").toUpperCase().startsWith("0.2 PCT") ? 1 : 2;
+        const best = fs.features.map((f) => f.attributes).sort((x, y) => rank(x) - rank(y))[0];
+        const [zone, text] = describeFema(best);
+        showFema(text, zone);
+      })
+      .catch(() => { if (seq === femaSeq) showFema("FEMA's flood map isn't responding right now. Try again in a moment."); });
+  }
+
   function check(point, label) {
     if (!zoneGeom) { showResult("err", "The flood zone map is still loading. Try again in a moment.", label); return; }
     const pt = toMercator(point);
@@ -180,6 +247,7 @@ require([
     const note = near ? `This location is within about ${Math.max(1, Math.round(edge * 3.28084 / 5) * 5)} feet of the zone boundary, so the result could change depending on exactly where the property is. Contact OneShoreline to confirm.` : null;
     if (inside) showResult("in", `Yes, this is inside the ${CONFIG.zoneLabel}.`, label, note);
     else showResult("out", `No, this is outside the ${CONFIG.zoneLabel}.`, label, note);
+    checkFema(pt);
     view.goTo({ target: pt, zoom: Math.max(view.zoom, 16) }).catch(() => {});
   }
 
