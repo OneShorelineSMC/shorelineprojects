@@ -104,7 +104,8 @@
 /* ---------- settings ---------- */
 const CONFIG = {
   zonesUrl: "https://services8.arcgis.com/1Vlg617oUczBugAB/arcgis/rest/services/OneShoreline_Flood_Zones/FeatureServer/0",
-  zoneMatch: /colma/i,             // which zone(s) to use, matched against the Name field
+  // the zone's parts in the layer ("COLMA CR FLOOD CONT SUB ZN 1", "2", "3"), merged into one zone
+  zoneWhere: "UPPER(Name) LIKE '%COLMA%'",
   zoneLabel: "Colma Creek Flood Zone",
   edgeMeters: 30,                  // flag results this close to the boundary
   // Esri's public geocoder (no key needed for one-off lookups)
@@ -142,14 +143,9 @@ require([
     el.appendChild(document.createTextNode(text));
   }
 
-  const zoneLayer = new FeatureLayer({
-    url: CONFIG.zonesUrl,
-    title: CONFIG.zoneLabel,
-    outFields: ["Name"],
-    popupEnabled: false,
-    visible: false,          // shown once it's filtered to the Colma Creek zone
-    renderer: { type: "simple", symbol: { type: "simple-fill", color: [31, 111, 178, 0.14], outline: { color: [31, 111, 178, 1], width: 2.5 } } }
-  });
+  // The zone is drawn as one merged outline (its sub-zones are combined), so it lives in a graphics layer
+  const zoneLayer = new GraphicsLayer({ title: CONFIG.zoneLabel });
+  const zoneSymbol = { type: "simple-fill", color: [31, 111, 178, 0.14], outline: { color: [31, 111, 178, 1], width: 2.5 } };
   const femaLayer = new FeatureLayer({
     url: CONFIG.femaUrl,
     title: "FEMA flood zones",
@@ -177,21 +173,16 @@ require([
   let zoneEdge = null;     // its boundary as a line, for "near the edge"
 
   /* ---------- load the zone ---------- */
-  zoneLayer.queryFeatures({ where: "1=1", outFields: ["Name"], returnGeometry: true, outSpatialReference: { wkid: 102100 } })
+  query.executeQueryJSON(CONFIG.zonesUrl, { where: CONFIG.zoneWhere, outFields: ["Name"], returnGeometry: true, outSpatialReference: { wkid: 102100 } })
     .then((fs) => {
-      const all = fs.features;
-      let picked = all.filter((f) => CONFIG.zoneMatch.test(String(f.attributes.Name || "")));
-      if (!picked.length && all.length === 1) picked = all;   // a single-zone layer
-      if (!picked.length) {
-        console.warn("No zone matched", CONFIG.zoneMatch, "Names in layer:", all.map((f) => f.attributes.Name));
-        throw new Error("zone not found");
-      }
-      // show only the matched zone(s)
-      const ids = picked.map((f) => f.attributes[zoneLayer.objectIdField]);
-      zoneLayer.definitionExpression = `${zoneLayer.objectIdField} IN (${ids.join(",")})`;
-      zoneLayer.visible = true;
-      zoneGeom = picked.length === 1 ? picked[0].geometry : geometryEngine.union(picked.map((f) => f.geometry));
+      const parts = fs.features.map((f) => f.geometry).filter(Boolean);
+      if (!parts.length) { console.warn("No zone matched", CONFIG.zoneWhere); throw new Error("zone not found"); }
+      // merge the sub-zones; growing then shrinking by 2 m closes hairline gaps along their shared edges
+      zoneGeom = parts.length === 1 ? parts[0] : geometryEngine.union(parts);
+      const closed = geometryEngine.buffer(geometryEngine.buffer(zoneGeom, 2, "meters"), -2, "meters");
+      if (closed && closed.rings && closed.rings.length) zoneGeom = closed;
       zoneEdge = new Polyline({ paths: zoneGeom.rings, spatialReference: zoneGeom.spatialReference });
+      zoneLayer.add(new Graphic({ geometry: zoneGeom, symbol: zoneSymbol }));
       view.when(() => view.goTo(zoneGeom.extent.clone().expand(1.15)).catch(() => {}));
       showResult("", "Enter an address to check it.", null);
     })
