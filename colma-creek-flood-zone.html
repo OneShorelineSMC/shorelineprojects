@@ -126,6 +126,7 @@ require([
     title: CONFIG.zoneLabel,
     outFields: ["Name"],
     popupEnabled: false,
+    visible: false,          // shown once it's filtered to the Colma Creek zone
     renderer: { type: "simple", symbol: { type: "simple-fill", color: [31, 111, 178, 0.22], outline: { color: [31, 111, 178, 1], width: 2 } } }
   });
   const pinLayer = new GraphicsLayer({ title: "Checked location" });
@@ -149,6 +150,7 @@ require([
       // show only the matched zone(s)
       const ids = picked.map((f) => f.attributes[zoneLayer.objectIdField]);
       zoneLayer.definitionExpression = `${zoneLayer.objectIdField} IN (${ids.join(",")})`;
+      zoneLayer.visible = true;
       zoneGeom = picked.length === 1 ? picked[0].geometry : geometryEngine.union(picked.map((f) => f.geometry));
       zoneEdge = new Polyline({ paths: zoneGeom.rings, spatialReference: zoneGeom.spatialReference });
       view.when(() => view.goTo(zoneGeom.extent.clone().expand(1.15)).catch(() => {}));
